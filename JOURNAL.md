@@ -1,0 +1,1 @@
+- 2026-12-03: Block 1: brain service (triage, retrieval, guardrails, drafting, policy), fictional knowledge base, 60-case evaluation set, tests and CI.
