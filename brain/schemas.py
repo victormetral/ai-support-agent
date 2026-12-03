@@ -30,7 +30,7 @@ class Turn(BaseModel):
 
 
 class Order(BaseModel):
-    """Order data looked up by n8n (filled from block 2; always null in block 1)."""
+    """One order, looked up read-only in Shopify by the brain (or sent by n8n)."""
 
     model_config = ConfigDict(extra="allow")
 

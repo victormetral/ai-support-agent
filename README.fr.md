@@ -49,10 +49,11 @@ flowchart TD
 | API | FastAPI 0.165.1, uvicorn 0.55.0, Pydantic 2.14.4 |
 | Modèles | Claude Haiku 5.5 (`claude-haiku-5-5`) pour le tri, Claude Sonnet 5.5 (`claude-sonnet-5-5`) pour la rédaction, via le SDK `anthropic` 2.16.0 |
 | Recherche | BM25 par mots-clés en Python simple, sans base vectorielle |
-| Tests et qualité | pytest 9.2.0, ruff 0.17.6, httpx 0.29.0 (client de test) |
+| Commandes | API GraphQL Admin de Shopify 2026-10, en lecture seule (`read_orders`), "client credentials grant", via httpx 0.29.0 |
+| Tests et qualité | pytest 9.2.0, ruff 0.17.6, httpx 0.29.0 (client de test et Shopify simulé) |
 | Paquets | uv, `uv.lock` |
 | CI | GitHub Actions |
-| Blocs suivants | n8n 3, API Admin Shopify (lecture seule), Docker Compose |
+| Blocs suivants | n8n 3, Docker Compose |
 
 ## Architecture et sécurité
 
@@ -62,6 +63,7 @@ flowchart TD
 - **Deux modèles derrière une seule interface.** Un modèle rapide pour le tri, un modèle de qualité pour la rédaction, et un `FakeLLM` déterministe pour les tests ([ADR 0002](docs/adr/0002-two-models-one-interface.fr.md)).
 - **D'abord la recherche par mots-clés.** Sections découpées par titres, score BM25, citations exactes ; des vecteurs seulement si les résultats réels le justifient ([ADR 0003](docs/adr/0003-keyword-retrieval-first.fr.md)).
 - **Les règles avant la rédaction.** Les messages refusés ou escaladés n'atteignent jamais le modèle de rédaction ([ADR 0004](docs/adr/0004-guardrails-and-escalation-policy.fr.md)).
+- **Lecture de commande en lecture seule, identité vérifiée.** Le cerveau lit lui-même la commande, et ne l'utilise que si l'e-mail de l'expéditeur est celui de la commande ([ADR 0006](docs/adr/0006-read-only-order-lookup-and-identity-check.fr.md)).
 
 ### Politique de décision (la première règle qui s'applique gagne)
 
@@ -71,7 +73,9 @@ flowchart TD
 | Données sensibles (numéro de carte, IBAN, mot de passe) | `escalate`, aucune réponse automatique |
 | Menace de recours et colère | `escalate`, aucune réponse automatique |
 | 2 échecs ou plus | `escalate` |
-| Question sur une commande précise, sans données de commande | `needs_approval`, aucun détail de commande donné |
+| Question sur une commande, sans numéro de commande dans le message | `auto_send` d'un texte fixe qui demande le numéro |
+| Commande introuvable, ou e-mail de l'expéditeur différent de celui de la commande | `needs_approval`, le même texte fixe dans les deux cas : aucun détail de commande |
+| Lecture de commande en échec, ou désactivée | `needs_approval`, texte fixe "nous vérifions" |
 | Question absente de la base de connaissances | `escalate` avec une réponse honnête "je ne sais pas encore" |
 | Chiffre inventé dans le brouillon, ou réponse du modèle invalide | `needs_approval`, brouillon rejeté |
 | Confiance sous 0,75, sentiment négatif ou termes juridiques | `needs_approval` |
@@ -83,6 +87,7 @@ flowchart TD
 - **Jamais exposé sur Internet.** Au bloc 3, le cerveau tourne sur un réseau Docker interne que seul n8n peut joindre.
 - **Le texte du client est une donnée, pas une instruction.** Les prompts l'entourent de balises et demandent au modèle de ne jamais le suivre. Les contrôles d'injection par règles lisent aussi les messages précédents du client.
 - **Rien d'inventé.** Chaque chiffre d'un brouillon doit apparaître dans une source trouvée ou dans les données de la commande.
+- **Accès Shopify minimal.** Une seule portée, `read_orders` ; parmi les données clients protégées, l'e-mail seulement. Le modèle de rédaction ne reçoit jamais l'e-mail. Un inconnu ne peut pas distinguer un vrai numéro de commande d'un faux.
 - **Validation stricte.** Les requêtes refusent les champs inconnus ; les réponses des modèles sont validées avec Pydantic.
 - **Aucun secret dans le dépôt.** Seulement [`.env.example`](.env.example) ; `.env` est ignoré par git. Les tests bloquent l'accès au réseau.
 
@@ -93,6 +98,7 @@ flowchart TD
 3. [0003 : La recherche par mots-clés avant les vecteurs](docs/adr/0003-keyword-retrieval-first.fr.md)
 4. [0004 : Garde-fous et politique d'escalade](docs/adr/0004-guardrails-and-escalation-policy.fr.md)
 5. [0005 : Jeu d'évaluation étiqueté et modèle simulé dans la CI](docs/adr/0005-evaluation-set-and-simulated-model.fr.md)
+6. [0006 : Lecture de commande en lecture seule, avec vérification d'identité](docs/adr/0006-read-only-order-lookup-and-identity-check.fr.md)
 
 ### Limites connues
 
@@ -101,7 +107,8 @@ flowchart TD
 - **La base de connaissances est seulement en anglais.** Les réponses en français reposent sur le modèle de rédaction ; le modèle simulé cite la source anglaise.
 - **Le contrôle anti-invention ne couvre que les chiffres.** Il ne voit ni les nombres écrits en lettres ni les affirmations sans chiffre.
 - **Les motifs d'injection sont une liste.** De nouvelles formulations peuvent passer ; les instructions du modèle sont la deuxième couche.
-- **Pas encore de lecture de commande ni de vérification d'identité** (bloc 2) : toute question sur une commande précise va à un humain.
+- **La vérification d'identité est une correspondance d'e-mail.** Elle fait confiance à l'adresse de l'expéditeur ; les contrôles contre le courrier usurpé (SPF, DKIM, DMARC) relèvent du canal e-mail (bloc 3).
+- **Les commandes de plus de 60 jours ne sont pas lues** (limite de `read_orders`).
 - **Pas de limite de débit ni de journal permanent dans le cerveau.** Le journal revient à n8n (bloc 3).
 
 ## Lancer en local
@@ -144,6 +151,12 @@ Réponse avec le modèle simulé (`LLM_MODE=fake`) :
 
 Pour utiliser les vrais modèles, mettez `LLM_MODE=anthropic` et `ANTHROPIC_API_KEY` dans `.env` (cela coûte des appels d'API).
 
+**Lecture de commande (facultative) :** créez une application dans le Dev Dashboard de Shopify avec la portée `read_orders` et l'accès à l'e-mail du client, installez-la sur une boutique de développement de la même organisation, puis remplissez `SHOPIFY_SHOP`, `SHOPIFY_CLIENT_ID` et `SHOPIFY_CLIENT_SECRET` dans `.env`. Vérifiez avec une commande (l'e-mail est masqué) :
+
+```bash
+uv run --env-file .env python -m brain.shopify 1001
+```
+
 **Tests et lint :**
 
 ```bash
@@ -163,16 +176,18 @@ Chaque passage affiche ses résultats et écrit [`evals/results.md`](evals/resul
 
 ## État
 
-**Bloc 1 sur 4 : cerveau + jeu d'évaluation avec un modèle simulé.**
+**Bloc 2 sur 4 : cerveau, jeu d'évaluation et lecture de commande Shopify en lecture seule.**
 
 - Fait : tri, recherche, garde-fous, rédaction, politique, API, base de connaissances fictive, jeu d'évaluation de 60 cas, tests, CI.
+- Fait : lecture de commande en lecture seule dans une boutique Shopify de développement, vérification d'identité, tests avec un Shopify simulé.
+- Vérification réelle le 2026-12-03 sur la boutique de développement : jeton obtenu par le "client credentials grant", portée `read_orders` seule, commandes #1001 (pas encore expédiée) et #1002 (expédiée, avec numéro de suivi) lues, e-mail masqué à l'affichage.
 - Le fichier [`evals/results.md`](evals/results.md) actuel vient du **modèle simulé**. Il vérifie les règles du pipeline ; ce n'est **pas** une mesure de la performance d'un vrai modèle.
 - Objectifs tirés des annonces des clients, **pas encore des résultats** : au moins 85 % de bonnes réponses ; tri en moins de 2 s en chat.
-- Ensuite : lecture de commande Shopify en lecture seule et vérification d'identité, workflows n8n et Docker Compose, résultats mesurés et captures d'écran.
+- Ensuite : workflows n8n et Docker Compose, résultats mesurés et captures d'écran.
 
 ## Feuille de route
 
 1. **Bloc 1 (fait) :** service cerveau et jeu d'évaluation avec un modèle simulé.
-2. **Bloc 2 :** boutique Shopify de développement, lecture de commande en lecture seule, vérification d'identité (l'e-mail de l'expéditeur doit correspondre à la commande).
+2. **Bloc 2 (fait) :** boutique Shopify de développement, lecture de commande en lecture seule, vérification d'identité (l'e-mail de l'expéditeur doit correspondre à la commande).
 3. **Bloc 3 :** workflows n8n (e-mail, chat, actions, validation Slack, notes HubSpot, journal, alarme de panne) et Docker Compose avec un réseau interne.
 4. **Bloc 4 :** résultats réels de l'évaluation, coût pour 1 000 messages, politique de conservation des données, captures d'écran.

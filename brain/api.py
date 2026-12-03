@@ -11,6 +11,7 @@ from brain.llm import LLM, AnthropicLLM, FakeLLM
 from brain.pipeline import answer
 from brain.retrieval import KnowledgeBase
 from brain.schemas import ReplyRequest, ReplyResponse
+from brain.shopify import OrderLookup, ShopifyClient
 
 
 def build_llm(settings: Settings) -> LLM:
@@ -22,10 +23,16 @@ def build_llm(settings: Settings) -> LLM:
     return FakeLLM()
 
 
-def create_app(settings: Settings | None = None, llm: LLM | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    llm: LLM | None = None,
+    orders: OrderLookup | None = None,
+) -> FastAPI:
     settings = settings or Settings.from_env()
     model = llm or build_llm(settings)
     kb = KnowledgeBase.from_dir(settings.kb_dir)
+    # Order lookup is optional: without SHOPIFY_SHOP, order questions go to a human.
+    order_lookup = orders or ShopifyClient.from_settings(settings)
     # No public schema or docs pages: only /health is reachable without the token.
     app = FastAPI(
         title="ai-support-agent brain",
@@ -46,10 +53,11 @@ def create_app(settings: Settings | None = None, llm: LLM | None = None) -> Fast
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "llm_mode": settings.llm_mode}
+        lookup = "on" if order_lookup is not None else "off"
+        return {"status": "ok", "llm_mode": settings.llm_mode, "order_lookup": lookup}
 
     @app.post("/v1/reply", dependencies=[Depends(require_token)])
     def reply(request: ReplyRequest) -> ReplyResponse:
-        return answer(request, model, kb, settings.confidence_threshold)
+        return answer(request, model, kb, settings.confidence_threshold, order_lookup)
 
     return app

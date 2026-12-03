@@ -1,1 +1,2 @@
 - 2026-12-03: Block 1: brain service (triage, retrieval, guardrails, drafting, policy), fictional knowledge base, 60-case evaluation set, tests and CI.
+- 2026-12-03: Block 2: read-only Shopify order lookup (client credentials grant, read_orders, email only), identity check, same reply for unknown and foreign orders, tests with a simulated Shopify, ADR 0006.

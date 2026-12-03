@@ -11,3 +11,4 @@ Each record explains one structural choice: context, options considered, decisio
 | 0003 | [Keyword retrieval before vectors](0003-keyword-retrieval-first.md) | Accepted | 2026-12-03 |
 | 0004 | [Guardrails and escalation policy](0004-guardrails-and-escalation-policy.md) | Accepted | 2026-12-03 |
 | 0005 | [Labelled evaluation set and simulated model in CI](0005-evaluation-set-and-simulated-model.md) | Accepted | 2026-12-03 |
+| 0006 | [Read-only order lookup with an identity check](0006-read-only-order-lookup-and-identity-check.md) | Accepted | 2026-12-03 |
