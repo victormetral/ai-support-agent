@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
+from typing import Literal
 
 from brain.schemas import Action, DraftResult, Intent, Triage
 from brain.text import fold
@@ -32,7 +33,24 @@ ORDER_HOLD = {
     "et revient vers vous rapidement.",
 }
 
+ASK_ORDER_NUMBER = {
+    "en": "Thanks for your message. Could you send me your order number? It starts with # and "
+    "is in your order confirmation email.",
+    "fr": "Merci pour votre message. Pouvez-vous m'envoyer votre numéro de commande ? Il commence "
+    "par # et figure dans l'e-mail de confirmation de commande.",
+}
+# Same text whether the order does not exist or belongs to another email: the reply never
+# tells a stranger that an order number is real.
+VERIFY_SENDER = {
+    "en": "Thanks for your message. For your security, I can only share order details with the "
+    "email address used for the order. A teammate will check your request and get back to you.",
+    "fr": "Merci pour votre message. Pour votre sécurité, je ne peux donner les détails d'une "
+    "commande qu'à l'adresse e-mail utilisée pour la commande. Un membre de l'équipe vérifie "
+    "votre demande et revient vers vous.",
+}
+
 ORDER_INTENTS: frozenset[Intent] = frozenset({"order_status", "cancellation"})
+OrderIssue = Literal["number_needed", "not_found", "identity_mismatch", "lookup_failed"]
 ORDER_REF_RE = re.compile(
     r"#\s?\d{3,}|\b(order|commande)\s*(n°|no\.?|number|numero|#)?\s*:?\s*[a-z]{0,3}-?\d{3,}"
 )
@@ -57,6 +75,7 @@ class Signals:
     legal_threat: bool = False
     order_specific: bool = False
     has_order: bool = False
+    order_issue: OrderIssue | None = None
     covered: bool = True
     failed_attempts: int = 0
 
@@ -100,7 +119,7 @@ def gate(s: Signals) -> Decision | None:
             [f"failed_attempts: {s.failed_attempts}", summary(s, why)],
         )
     if s.order_specific and not s.has_order:
-        return Decision("needs_approval", text_for(ORDER_HOLD, lang), conf, ["order_data_missing"])
+        return order_without_data(s)
     # Order data is a source too: an order question with its order is not "uncovered".
     if not s.covered and not (s.order_specific and s.has_order):
         why = "question not covered by the knowledge base"
@@ -108,6 +127,29 @@ def gate(s: Signals) -> Decision | None:
             "escalate", text_for(UNKNOWN, lang), conf, ["not_in_knowledge_base", summary(s, why)]
         )
     return None
+
+
+def order_without_data(s: Signals) -> Decision:
+    """An order question we cannot answer from order data: fixed texts only, no order detail."""
+    lang, conf = s.triage.language, s.triage.confidence
+    match s.order_issue:
+        case "number_needed":
+            # Asking for the number reveals nothing, so it can go out without a human.
+            return Decision(
+                "auto_send", text_for(ASK_ORDER_NUMBER, lang), conf, ["order_number_needed"]
+            )
+        case "not_found" | "identity_mismatch":
+            return Decision(
+                "needs_approval", text_for(VERIFY_SENDER, lang), conf, [f"order_{s.order_issue}"]
+            )
+        case "lookup_failed":
+            return Decision(
+                "needs_approval", text_for(ORDER_HOLD, lang), conf, ["order_lookup_failed"]
+            )
+        case _:
+            return Decision(
+                "needs_approval", text_for(ORDER_HOLD, lang), conf, ["order_data_missing"]
+            )
 
 
 def finalize(s: Signals, draft: DraftResult, invented: list[str], threshold: float) -> Decision:

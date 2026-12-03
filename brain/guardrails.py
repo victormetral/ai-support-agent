@@ -89,6 +89,16 @@ def detect_sensitive(text: str) -> list[str]:
     return found
 
 
+def same_customer(order: Order, sender_email: str) -> bool:
+    """Identity check: the sender's email must be the order's email (case-insensitive).
+
+    An order without an email can never be checked, so it never matches.
+    """
+    if not order.email:
+        return False
+    return order.email.strip().lower() == sender_email.strip().lower()
+
+
 def normalize_number(raw: str) -> str:
     """Make numbers comparable: "4,95" -> "4.95", "05" -> "5", "60.00" -> "60"."""
     value = raw.replace(",", ".")

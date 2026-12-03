@@ -11,3 +11,4 @@ Chaque fiche explique un choix structurant : le contexte, les options étudiées
 | 0003 | [La recherche par mots-clés avant les vecteurs](0003-keyword-retrieval-first.fr.md) | Acceptée | 2026-12-03 |
 | 0004 | [Garde-fous et politique d'escalade](0004-guardrails-and-escalation-policy.fr.md) | Acceptée | 2026-12-03 |
 | 0005 | [Jeu d'évaluation étiqueté et modèle simulé dans la CI](0005-evaluation-set-and-simulated-model.fr.md) | Acceptée | 2026-12-03 |
+| 0006 | [Lecture de commande en lecture seule, avec vérification d'identité](0006-read-only-order-lookup-and-identity-check.fr.md) | Acceptée | 2026-12-03 |

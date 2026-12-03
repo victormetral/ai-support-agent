@@ -49,10 +49,11 @@ flowchart TD
 | API | FastAPI 0.165.1, uvicorn 0.55.0, Pydantic 2.14.4 |
 | Models | Claude Haiku 5.5 (`claude-haiku-5-5`) for triage, Claude Sonnet 5.5 (`claude-sonnet-5-5`) for drafting, through the `anthropic` SDK 2.16.0 |
 | Retrieval | BM25 keyword search in plain Python, no vector database |
-| Tests and quality | pytest 9.2.0, ruff 0.17.6, httpx 0.29.0 (test client) |
+| Orders | Shopify Admin GraphQL API 2026-10, read only (`read_orders`), client credentials grant, through httpx 0.29.0 |
+| Tests and quality | pytest 9.2.0, ruff 0.17.6, httpx 0.29.0 (test client and simulated Shopify) |
 | Packaging | uv, `uv.lock` |
 | CI | GitHub Actions |
-| Later blocks | n8n 3, Shopify Admin API (read only), Docker Compose |
+| Later blocks | n8n 3, Docker Compose |
 
 ## Architecture & Security
 
@@ -62,6 +63,7 @@ flowchart TD
 - **Two models behind one interface.** A fast model for triage, a quality model for drafting, and a deterministic `FakeLLM` for tests ([ADR 0002](docs/adr/0002-two-models-one-interface.md)).
 - **Keyword retrieval first.** Sections split by headings, BM25 scoring, exact citations; vectors only if the live results justify them ([ADR 0003](docs/adr/0003-keyword-retrieval-first.md)).
 - **Rules before drafting.** Refused and escalated messages never reach the drafting model ([ADR 0004](docs/adr/0004-guardrails-and-escalation-policy.md)).
+- **Read-only order lookup, identity checked.** The brain reads the order itself, and only uses it when the sender's email is the order's email ([ADR 0006](docs/adr/0006-read-only-order-lookup-and-identity-check.md)).
 
 ### Decision policy (first matching rule wins)
 
@@ -71,7 +73,9 @@ flowchart TD
 | Sensitive data (card number, IBAN, password) | `escalate`, no automatic reply |
 | Legal threat and anger | `escalate`, no automatic reply |
 | 2 failed attempts or more | `escalate` |
-| Question about one order, no order data | `needs_approval`, no order details stated |
+| Question about one order, no order number in the message | `auto_send` of a fixed text asking for the number |
+| Order not found, or the sender's email is not the order's email | `needs_approval`, the same fixed text in both cases: no order detail |
+| Order lookup failed, or order lookup turned off | `needs_approval`, fixed "we are checking" text |
 | Question not covered by the knowledge base | `escalate` with an honest "I don't know yet" reply |
 | Invented number in the draft, or invalid model answer | `needs_approval`, draft rejected |
 | Confidence under 0.75, negative sentiment, or legal terms | `needs_approval` |
@@ -83,6 +87,7 @@ flowchart TD
 - **Never exposed to the internet.** Block 3 runs the brain on an internal Docker network that only n8n can reach.
 - **Customer text is data, not instructions.** Prompts wrap it in tags and tell the model never to follow it. Rule-based injection checks also scan earlier customer turns.
 - **No invention.** Every number in a draft must appear in a retrieved source or in the order data.
+- **Minimum Shopify access.** One scope, `read_orders`; among protected customer data, the email only. The drafting model never receives the email. A stranger cannot tell a real order number from a fake one.
 - **Strict validation.** Requests reject unknown fields; model answers are validated with Pydantic.
 - **No secrets in the repository.** Only [`.env.example`](.env.example); `.env` is ignored by git. Tests block network access.
 
@@ -93,6 +98,7 @@ flowchart TD
 3. [0003: Keyword retrieval before vectors](docs/adr/0003-keyword-retrieval-first.md)
 4. [0004: Guardrails and escalation policy](docs/adr/0004-guardrails-and-escalation-policy.md)
 5. [0005: Labelled evaluation set and simulated model in CI](docs/adr/0005-evaluation-set-and-simulated-model.md)
+6. [0006: Read-only order lookup with an identity check](docs/adr/0006-read-only-order-lookup-and-identity-check.md)
 
 ### Known limitations
 
@@ -101,7 +107,8 @@ flowchart TD
 - **The knowledge base is in English only.** French replies rely on the drafting model; the simulated model quotes the English source.
 - **The no-invention check covers digits only.** It does not catch numbers written in words or claims without numbers.
 - **Injection patterns are a list.** New phrasings can slip through; the model instructions are the second layer.
-- **No order lookup or identity check yet** (block 2): every question about one order goes to a human.
+- **The identity check is an email match.** It trusts the sender address; checks against spoofed incoming mail (SPF, DKIM, DMARC) belong to the email channel (block 3).
+- **Orders older than 60 days are not read** (`read_orders` limit).
 - **No rate limiting or persistent log in the brain.** Logging belongs to n8n (block 3).
 
 ## Run it locally
@@ -144,6 +151,12 @@ Answer with the simulated model (`LLM_MODE=fake`):
 
 To use the real models, set `LLM_MODE=anthropic` and `ANTHROPIC_API_KEY` in `.env` (this costs API calls).
 
+**Order lookup (optional):** create an app in the Shopify Dev Dashboard with the `read_orders` scope and access to the customer email, install it on a development store of the same organization, then fill `SHOPIFY_SHOP`, `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET` in `.env`. Check it with one order (the email is masked):
+
+```bash
+uv run --env-file .env python -m brain.shopify 1001
+```
+
 **Tests and lint:**
 
 ```bash
@@ -163,16 +176,18 @@ Each run prints its results and writes [`evals/results.md`](evals/results.md).
 
 ## Status
 
-**Block 1 of 4: brain + evaluation set with a simulated model.**
+**Block 2 of 4: brain, evaluation set, and read-only Shopify order lookup.**
 
 - Done: triage, retrieval, guardrails, drafting, policy, API, fictional knowledge base, 60-case evaluation set, tests, CI.
+- Done: read-only order lookup in a Shopify development store, identity check, tests with a simulated Shopify.
+- Live check on 2026-12-03 against the development store: token obtained with the client credentials grant, `read_orders` scope only, orders #1001 (not shipped) and #1002 (shipped, with tracking number) read, email masked in the output.
 - The current [`evals/results.md`](evals/results.md) comes from the **simulated model**. It checks the pipeline rules; it is **not** a measure of real model performance.
 - Targets taken from client job posts, **not results yet**: at least 85% correct answers; triage under 2 s in chat.
-- Next: Shopify read-only order lookup and identity check, n8n workflows and Docker Compose, measured results and screenshots.
+- Next: n8n workflows and Docker Compose, measured results and screenshots.
 
 ## Roadmap
 
 1. **Block 1 (done):** brain service and evaluation set with a simulated model.
-2. **Block 2:** Shopify development store, read-only order lookup, identity check (the sender's email must match the order).
+2. **Block 2 (done):** Shopify development store, read-only order lookup, identity check (the sender's email must match the order).
 3. **Block 3:** n8n workflows (email, chat, actions, Slack approval, HubSpot notes, logging, error alarm) and Docker Compose with an internal network.
 4. **Block 4:** live evaluation results, cost per 1,000 messages, data-retention policy, screenshots.

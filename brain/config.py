@@ -17,6 +17,11 @@ class Settings:
     confidence_threshold: float = 0.75
     llm_mode: Literal["fake", "anthropic"] = "fake"
     kb_dir: Path = ROOT / "kb"
+    # Shopify order lookup (read only). Empty shop = lookup turned off.
+    shopify_shop: str = ""
+    shopify_client_id: str = ""
+    shopify_client_secret: str = ""
+    shopify_api_version: str = "2026-10"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -33,4 +38,8 @@ class Settings:
             draft_model=os.environ.get("DRAFT_MODEL") or cls.draft_model,
             confidence_threshold=threshold,
             llm_mode=mode,  # type: ignore[arg-type]
+            shopify_shop=os.environ.get("SHOPIFY_SHOP", "").strip(),
+            shopify_client_id=os.environ.get("SHOPIFY_CLIENT_ID", "").strip(),
+            shopify_client_secret=os.environ.get("SHOPIFY_CLIENT_SECRET", "").strip(),
+            shopify_api_version=os.environ.get("SHOPIFY_API_VERSION") or cls.shopify_api_version,
         )

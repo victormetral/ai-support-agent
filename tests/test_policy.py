@@ -146,7 +146,9 @@ def test_pipeline_answers_from_the_knowledge_base(kb: KnowledgeBase):
 
 
 def test_pipeline_uses_order_data_when_present(kb: KnowledgeBase):
-    order = Order(id="10482", status="shipped", tracking_number="FH778899")
+    order = Order(
+        id="10482", status="shipped", email="customer@example.com", tracking_number="FH778899"
+    )
     reply = answer(request("Where is my order #10482?", order=order), FakeLLM(), kb, THRESHOLD)
     assert reply.action == "auto_send"
     assert "10482" in (reply.draft or "")
